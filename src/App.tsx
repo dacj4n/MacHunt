@@ -931,7 +931,7 @@ function App() {
   }, []);
   useEffect(() => {
     if (!autoCheckUpdate) return; let m = true;
-    const check = async () => { try { const r = await invoke<{ hasUpdate: boolean; latestVersion: string }>("check_for_update"); if (m && r.hasUpdate) setUpdateInfo(r); } catch {} };
+    const check = async () => { try { const r = await invoke<{ hasUpdate: boolean; latestVersion: string }>("check_for_update"); if (m) setUpdateInfo(r); } catch {} };
     const tmr = window.setTimeout(() => { void check(); }, 3000);
     return () => { m = false; window.clearTimeout(tmr); };
   }, [autoCheckUpdate]);

@@ -682,19 +682,19 @@ pub fn start_watch(
 }
 
 pub fn stop_watch() -> bool {
-    let (running, stream_ref, run_loop_ref) = {
+    let run_loop_ref = {
         let runtime = lock_watch_runtime();
-        (runtime.running, runtime.stream_ref, runtime.run_loop_ref)
+        if !runtime.running || runtime.run_loop_ref == 0 {
+            return false;
+        }
+        runtime.run_loop_ref
     };
 
-    if !running || run_loop_ref == 0 {
-        return false;
-    }
-
+    // FSEventStreamStop must be called on the thread that started the stream.
+    // That thread already calls Stop → Invalidate → Release once CFRunLoopRun
+    // returns (see the end of start_watch), so all we do here is end its run
+    // loop and let it clean up on its own thread.
     unsafe {
-        if stream_ref != 0 {
-            FSEventStreamStop(stream_ref as FSEventStreamRef);
-        }
         CFRunLoopStop(run_loop_ref as CFRunLoopRef);
     }
 

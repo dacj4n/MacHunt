@@ -405,13 +405,25 @@ impl Db {
         );
     }
 
+    /// The path of a SQLite sidecar next to `path` (`-wal`, `-shm`).
+    ///
+    /// These must be appended, not produced with `Path::with_extension`: that
+    /// replaces the last extension, so `index.db` with `"db-wal"` would name the
+    /// *main* database's WAL instead of a sibling, and `index.db.new` with
+    /// `"db-wal"` would produce the nonexistent `index.db.db-wal`.
+    fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+        let mut raw = path.as_os_str().to_os_string();
+        raw.push(suffix);
+        PathBuf::from(raw)
+    }
+
     /// Replace the current connection with a fresh temp database
     /// (at index.db.new). All subsequent inserts go to the temp DB.
     pub fn begin_rebuild(&self) {
         let temp_path = self.path.with_extension("db.new");
         let _ = fs::remove_file(&temp_path);
-        let _ = fs::remove_file(temp_path.with_extension("db-wal"));
-        let _ = fs::remove_file(temp_path.with_extension("db-shm"));
+        let _ = fs::remove_file(Self::sidecar(&temp_path, "-wal"));
+        let _ = fs::remove_file(Self::sidecar(&temp_path, "-shm"));
 
         let mut temp_conn = Connection::open(&temp_path).unwrap();
         Self::apply_pragmas(&temp_conn);
@@ -445,10 +457,15 @@ impl Db {
         let temp_conn = std::mem::replace(&mut *guard, Connection::open_in_memory().unwrap());
         drop(temp_conn);
 
+        // The temp database's own sidecars, removed before the swap. The main
+        // database's `-wal`/`-shm` are left alone: they are not ours to delete,
+        // and the old connection was already checkpointed and closed under this
+        // guard.
+        let _ = fs::remove_file(Self::sidecar(&temp_path, "-wal"));
+        let _ = fs::remove_file(Self::sidecar(&temp_path, "-shm"));
+
         // Atomic swap on APFS (same volume).
         let rename_result = if temp_path.exists() {
-            let _ = fs::remove_file(self.path.with_extension("db-wal"));
-            let _ = fs::remove_file(self.path.with_extension("db-shm"));
             fs::rename(&temp_path, &self.path)
         } else {
             Ok(())
@@ -1529,5 +1546,27 @@ impl Db {
         .unwrap()
         .filter_map(|r| r.ok())
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sidecars must be appended, not built with `with_extension` (which
+    /// replaces the final extension and ends up naming the main DB's WAL).
+    #[test]
+    fn sidecar_appends_instead_of_replacing_extension() {
+        let db = Path::new("/tmp/index.db");
+        assert_eq!(Db::sidecar(db, "-wal"), PathBuf::from("/tmp/index.db-wal"));
+        let temp = db.with_extension("db.new");
+        assert_eq!(
+            Db::sidecar(&temp, "-wal"),
+            PathBuf::from("/tmp/index.db.new-wal")
+        );
+        assert_eq!(
+            Db::sidecar(&temp, "-shm"),
+            PathBuf::from("/tmp/index.db.new-shm")
+        );
     }
 }

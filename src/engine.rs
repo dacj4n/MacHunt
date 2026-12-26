@@ -1048,4 +1048,38 @@ mod tests {
         let all_match3 = tokens3.iter().all(|t| lowered_name.contains(t));
         assert!(!all_match3);
     }
+
+    /// After a full rebuild the promoted database is intact and none of the temp
+    /// files (`.new`, `.new-wal`, `.new-shm`) are left behind. The `-wal`/`-shm`
+    /// of the main database must not be deleted by the swap either.
+    #[test]
+    fn rebuild_leaves_no_temp_files_and_keeps_data() {
+        let _home = lock_home();
+        let root = std::env::temp_dir().join("machunt-rebuild-sidecar-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, tree) = (root.join("home"), root.join("tree"));
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join("keep.txt"), b"x").unwrap();
+        std::env::set_var("HOME", &home);
+
+        let engine = Engine::new(LogSettings::default());
+        let tree_arg = tree.to_string_lossy().into_owned();
+        assert_eq!(engine.build_index(Some(tree_arg.clone()), false, true, false), 1);
+
+        std::fs::write(tree.join("added.txt"), b"y").unwrap();
+        assert_eq!(engine.build_index(Some(tree_arg), false, true, false), 2);
+
+        let db_path = index_path(&home);
+        let data_dir = db_path.parent().unwrap();
+        for name in ["index.db.new", "index.db.new-wal", "index.db.new-shm"] {
+            assert!(
+                !data_dir.join(name).exists(),
+                "{name} must not survive the rebuild"
+            );
+        }
+        assert!(db_path.exists(), "the promoted database must be in place");
+        assert_eq!(engine.db.count_files(), 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
